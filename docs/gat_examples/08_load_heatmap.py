@@ -30,7 +30,14 @@ scenario = SiennaScenario(
 # Build a system-wide load series by summing the area-aggregated load
 dispatch = scenario.get_area_dispatch(include_charging=False, include_use=False)
 load_cols = [c for c in dispatch.columns if c[1] == "Native Demand"]
+if not load_cols:
+    raise RuntimeError(
+        "No 'Native Demand' columns found in area dispatch; cannot build the "
+        "load heatmap/load duration curve for this fixture."
+    )
 total_load = dispatch[load_cols].sum(axis=1)
+if total_load.empty:
+    raise RuntimeError("Aggregated system load series is empty.")
 total_load.name = "system_load_mw"
 
 fig, axs = plt.subplots(1, 2, figsize=(14, 5))

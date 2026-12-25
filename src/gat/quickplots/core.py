@@ -365,6 +365,10 @@ def plot_component_donut(
             }
         )
 
+    # Nudge labels that would collide (e.g. two narrow wedges near the top
+    # of the donut) apart vertically while keeping their connection lines.
+    _spread_annotation_labels(annotations, radial_length=radial_length)
+
     # Build center text
     center_text = f"{total:.1f} {unit}"
     if percent_tot_text is not None:
@@ -381,14 +385,199 @@ def plot_component_donut(
     )
 
 
+def _spread_annotation_labels(
+    annotations: List[dict],
+    radial_length: float = 1.3,
+    line_height: float = 0.28,
+    gap: float = 0.06,
+) -> None:
+    """Move same-side donut annotations apart so their text never overlaps.
+
+    The annotation geometry is computed in the unit-radius data coordinates of
+    the pie. Each annotation is treated as a text block whose height scales
+    with its line count (``va="top"`` blocks grow downward; centred blocks grow
+    symmetrically). Blocks on the same horizontal side are sorted by vertical
+    centre and pushed apart to maintain ``gap`` between them, then shifted back
+    into ``[-top_limit, top_limit]``.
+    """
+    top_limit = radial_length + 0.25
+
+    for side in ("left", "right"):
+        blocks = []
+        for ann in annotations:
+            if ann.get("ha") != side:
+                continue
+            n_lines = ann["text"].count("\n") + 1
+            height = n_lines * line_height
+            y = ann["xytext"][1]
+            va = ann.get("va", "center")
+            if va == "top":
+                center = y - height / 2
+                anchor_offset = height / 2
+            elif va == "bottom":
+                center = y + height / 2
+                anchor_offset = -height / 2
+            else:
+                center = y
+                anchor_offset = 0.0
+            blocks.append([ann, center, height, anchor_offset])
+
+        if len(blocks) < 2:
+            continue
+
+        blocks.sort(key=lambda block: block[1])
+
+        # Forward pass: push each block above its predecessor.
+        for i in range(1, len(blocks)):
+            prev, cur = blocks[i - 1], blocks[i]
+            min_center = prev[1] + prev[2] / 2 + cur[2] / 2 + gap
+            if cur[1] < min_center:
+                cur[1] = min_center
+
+        # Shift the whole stack down if it exceeds the top limit.
+        overflow = blocks[-1][1] + blocks[-1][2] / 2 - top_limit
+        if overflow > 0:
+            for block in blocks:
+                block[1] -= overflow
+
+        # Backward pass: guarantee spacing if the stack was shifted.
+        for i in range(len(blocks) - 2, -1, -1):
+            cur, nxt = blocks[i], blocks[i + 1]
+            max_center = nxt[1] - nxt[2] / 2 - cur[2] / 2 - gap
+            if cur[1] > max_center:
+                cur[1] = max_center
+
+        for ann, center, _height, anchor_offset in blocks:
+            x, _y = ann["xytext"]
+            ann["xytext"] = (x, center + anchor_offset)
+
+
 # ------------------------------------------------------------------ #
-# Placeholder primitives
+# Timeseries primitives
 # ------------------------------------------------------------------ #
 
 
-def plot_series_heatmap(series: pd.Series):
-    pass
+def _require_non_empty_series(series: pd.Series, name: str) -> pd.Series:
+    """Validate that a Series has plottable values, raising on empty data."""
+    if not isinstance(series, pd.Series):
+        raise TypeError(f"{name} expects a pandas Series, got {type(series).__name__}")
+    non_null = series.dropna()
+    if non_null.empty:
+        raise ValueError(
+            f"{name} received an empty (or all-NaN) series; refusing to draw a "
+            "blank figure."
+        )
+    return non_null
 
 
-def plot_series_sorted(series: pd.Series):
-    pass
+def plot_series_heatmap(
+    series: pd.Series,
+    ax=None,
+    cmap: str = "viridis",
+    **kwargs,
+):
+    """Plot a time-of-day × day-of-year heatmap of a datetime-indexed Series.
+
+    Args:
+        series: Series indexed by timestamps. Values are averaged when multiple
+            samples fall into the same (day-of-year, hour) cell.
+        ax: matplotlib Axes to draw on. Defaults to the current axes.
+        cmap: Colormap name passed to ``imshow``.
+        **kwargs: Extra keyword arguments forwarded to ``ax.imshow``.
+
+    Returns:
+        The matplotlib Axes containing the heatmap.
+
+    Raises:
+        TypeError: If ``series`` is not a pandas Series or lacks a
+            ``DatetimeIndex``.
+        ValueError: If ``series`` contains no non-null values.
+    """
+    values = _require_non_empty_series(series, "plot_series_heatmap")
+    if not isinstance(series.index, pd.DatetimeIndex):
+        raise TypeError(
+            "plot_series_heatmap requires a Series with a DatetimeIndex, got "
+            f"{type(series.index).__name__}."
+        )
+
+    import matplotlib.pyplot as plt
+
+    if ax is None:
+        ax = plt.gca()
+
+    frame = pd.DataFrame(
+        {
+            "value": values.to_numpy(),
+            "hour": values.index.hour,
+            "day": values.index.dayofyear,
+        }
+    )
+    grid = frame.pivot_table(
+        index="hour", columns="day", values="value", aggfunc="mean"
+    )
+    grid = grid.reindex(index=range(24))
+    grid = grid.reindex(
+        columns=range(int(grid.columns.min()), int(grid.columns.max()) + 1)
+    )
+
+    kwargs.setdefault("aspect", "auto")
+    kwargs.setdefault("origin", "lower")
+    kwargs.setdefault("interpolation", "nearest")
+    ax.imshow(
+        grid.to_numpy(dtype=float),
+        extent=(
+            grid.columns.min() - 0.5,
+            grid.columns.max() + 0.5,
+            -0.5,
+            23.5,
+        ),
+        cmap=cmap,
+        **kwargs,
+    )
+
+    ax.set_yticks([0, 6, 12, 18])
+    ax.set_xlabel("Day of year")
+    ax.set_ylabel("Hour of day")
+    return ax
+
+
+def plot_series_sorted(series: pd.Series, ax=None, **kwargs):
+    """Plot a Series sorted descending (load duration curve).
+
+    Args:
+        series: Values to sort and plot. When indexed by timestamps, the
+            horizontal axis is expressed as duration in hours.
+        ax: matplotlib Axes to draw on. Defaults to the current axes.
+        **kwargs: Extra keyword arguments forwarded to ``ax.plot``.
+
+    Returns:
+        The matplotlib Axes containing the sorted curve.
+
+    Raises:
+        ValueError: If ``series`` contains no non-null values.
+    """
+    values = _require_non_empty_series(series, "plot_series_sorted")
+
+    import matplotlib.pyplot as plt
+
+    if ax is None:
+        ax = plt.gca()
+
+    sorted_values = values.sort_values(ascending=False)
+    x = np.arange(len(sorted_values))
+    x_label = "Time step"
+
+    if isinstance(sorted_values.index, pd.DatetimeIndex) and len(sorted_values) > 1:
+        ordered = sorted_values.index.sort_values()
+        deltas = ordered.to_series().diff().dropna()
+        deltas = deltas[deltas > pd.Timedelta(0)]
+        if not deltas.empty:
+            step_hours = deltas.median() / pd.Timedelta(hours=1)
+            x = np.arange(1, len(sorted_values) + 1) * step_hours
+            x_label = "Duration (hours)"
+
+    ax.plot(x, sorted_values.to_numpy(), **kwargs)
+    ax.set_xlabel(x_label)
+    if sorted_values.name is not None:
+        ax.set_ylabel(str(sorted_values.name))
+    return ax

@@ -150,12 +150,13 @@ class MatplotlibBackend:
         ax = kwargs.pop("ax", None) or plt.gca()
         startangle = kwargs.pop("startangle", 90)
 
+        hole_radius = 0.62
         wedges, _texts = ax.pie(
             plot_series,
             labels=None,
             colors=colors,
             startangle=startangle,
-            wedgeprops=dict(width=0.45),
+            wedgeprops=dict(width=1.0 - hole_radius),
         )
 
         for ann in annotations:
@@ -174,17 +175,52 @@ class MatplotlibBackend:
                 ),
             )
 
-        ax.text(
+        longest_line = max((len(line) for line in center_text.splitlines()), default=1)
+        initial_size = max(6.0, min(18.0, 64.0 / longest_line))
+        center_artist = ax.text(
             0,
             0,
             center_text,
             ha="center",
             va="center",
-            fontsize=18,
+            fontsize=initial_size,
             fontweight="bold",
         )
         ax.axis("equal")
+        self._fit_donut_center_text(ax, center_artist, hole_radius=hole_radius)
         return ax
+
+    @staticmethod
+    def _fit_donut_center_text(ax, text_artist, hole_radius: float = 0.58) -> None:
+        """Shrink the centre label so it stays inside the donut hole."""
+        fig = ax.figure
+        try:
+            renderer = fig.canvas.get_renderer()
+        except Exception:
+            # Non-Agg canvases may not expose a renderer until draw; a
+            # conservative size still avoids the worst overlap.
+            text_artist.set_fontsize(min(text_artist.get_fontsize(), 11))
+            return
+
+        max_width = 2 * hole_radius * 0.86
+        max_height = 2 * hole_radius * 0.80
+        inv = ax.transData.inverted()
+        for _ in range(4):
+            bbox = text_artist.get_window_extent(renderer)
+            (x0, y0), (x1, y1) = inv.transform([(bbox.x0, bbox.y0), (bbox.x1, bbox.y1)])
+            width = abs(x1 - x0)
+            height = abs(y1 - y0)
+            scale = 1.0
+            if width > max_width and width > 0:
+                scale = min(scale, max_width / width)
+            if height > max_height and height > 0:
+                scale = min(scale, max_height / height)
+            if scale >= 1.0:
+                break
+            new_size = max(6.0, text_artist.get_fontsize() * scale)
+            if new_size >= text_artist.get_fontsize():
+                break
+            text_artist.set_fontsize(new_size)
 
     def line(
         self,
