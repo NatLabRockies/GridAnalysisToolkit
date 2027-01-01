@@ -96,7 +96,8 @@ class ReEDsScenario(BaseScenario):
         self._weather_year = 2012  # TODO determine if this is still needed.
         self._all_solve_years = self.list_solve_years() if self._solution_data else []
         self._solve_year_value = None
-        self.solve_year = self.config.system_config.solve_year
+        if self._all_solve_years:
+            self.solve_year = self.config.system_config.solve_year
 
         # Get area mappings from data
         if self._solution_data:
@@ -168,6 +169,8 @@ class ReEDsScenario(BaseScenario):
 
     @property
     def generator_technology_map(self):
+        if self._solution_data is None:
+            return {}
         df = pd.read_csv(f"{self._solution_data}/outputs/gen_ivrt.csv")
         generator_names = df["i"].unique()
 
