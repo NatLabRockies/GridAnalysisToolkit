@@ -209,8 +209,10 @@ class SiennaScenario(BaseScenario):
                 "base_value"
             ]
             self.unit_system = self.system.system_data["units_settings"]["unit_system"]
+        elif simulation_files is None:
+            self.unit_base_value = None
+            self.unit_system = None
         else:
-            # Default values if no system data
             raise LookupError(
                 "Unable to determine Unit base value and unit system from system file"
             )
@@ -307,6 +309,8 @@ class SiennaScenario(BaseScenario):
         :returns: Dictionary of generator by id as keys and technology type as values.
         """
 
+        if self.system is None:
+            return {}
         components = self.system.list_component_types()
         tm = {}
 

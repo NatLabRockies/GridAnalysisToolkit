@@ -333,6 +333,9 @@ class PlexosScenario(BaseScenario):
             gens = self._duckdb_system.get_dataset("Generator")
             return dict(zip(gens["name"], gens["category"]))
 
+        if self.parser is None:
+            return {}
+
         generation_tech = self.parser.get_metadata(
             h5_path="metadata/objects/generators"
         )

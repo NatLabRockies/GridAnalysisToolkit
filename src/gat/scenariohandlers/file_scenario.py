@@ -26,13 +26,18 @@ class FileScenario(BaseScenario):
         self._tech_simple = sienna_standard_map
 
         self._solution_data = simulation_files
-        self._sienna_metadata = load_map(
-            os.path.join(simulation_files, "metadata.json")
-        )
-        self._metadata = self._sienna_metadata
-        self._gat_metadata = self.load_gat_metadata()
-        if self._gat_metadata:
-            self._metadata = self._metadata | self._gat_metadata
+        if simulation_files is None:
+            self._sienna_metadata = {"Generator_fuel_mapping": {}, "Lines": {}}
+            self._metadata = self._sienna_metadata
+            self._gat_metadata = None
+        else:
+            self._sienna_metadata = load_map(
+                os.path.join(simulation_files, "metadata.json")
+            )
+            self._metadata = self._sienna_metadata
+            self._gat_metadata = self.load_gat_metadata()
+            if self._gat_metadata:
+                self._metadata = self._metadata | self._gat_metadata
 
         super().__init__(
             simulation_files,
@@ -76,6 +81,8 @@ class FileScenario(BaseScenario):
         return self._metadata["Generator_fuel_mapping"]
 
     def get_line_rating_map(self):
+        if not self._lines_meta:
+            return {}
         line_meta_df = pd.DataFrame.from_dict(self._lines_meta).transpose()
         if "rate_to" in line_meta_df.columns:
             return (
